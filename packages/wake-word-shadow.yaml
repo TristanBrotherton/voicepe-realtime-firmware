@@ -20,6 +20,13 @@
 #       files: [packages/wake-word-shadow.yaml]
 #       refresh: 0s
 #
+# Near-miss capture: point it at the LIVE model with a lower
+# probability_cutoff (a copy of its JSON with its own "wake_word" name). With
+# "Share wake trigger audio" on, a shadow detection that no real wake follows
+# within 1.5 s sends the 5 s before it to the add-on as a "near_miss" clip: a
+# sound the live model almost fired on, or a wake word it missed. At most 20
+# an hour; detections are still counted beyond that.
+#
 # Cost: one more model in the micro_wake_word engine (~25-30 kB tensor arena).
 # ============================================================================
 micro_wake_word:

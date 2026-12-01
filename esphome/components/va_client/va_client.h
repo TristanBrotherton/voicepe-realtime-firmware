@@ -99,6 +99,15 @@ class VaClient : public Component {
   // Shadow-model detection (optional candidate model running log-only): sent
   // to the backend as metadata, never starts a session.
   void send_shadow_detection(const std::string &model);
+  // Wake-word training samples (opt-in, same gates as trigger capture: the
+  // "Share wake trigger audio" switch AND the backend's hello). A shadow
+  // detection with no real wake within kNearMissDelayMs sends the 5 s ring as
+  // a "near_miss" clip (the live model at a lower cutoff almost fired: a hard
+  // negative, or a "Hey Leonard" the live model missed). request_sample()
+  // sends the ring as it is now, e.g. "ambient" for idle room sound. Only at
+  // rest, never during a session, rate-limited per kind.
+  void note_shadow_detection();
+  bool request_sample(const char *kind);
 
   bool is_connected() const { return ws_connected_; }
 
@@ -290,6 +299,16 @@ class VaClient : public Component {
   // (never competing with live mic audio).
   std::string snapshot_wake_turn_;
   bool snapshot_send_pending_{false};
+  // Sample kind of the pending / in-flight snapshot ("" = a wake's trigger).
+  std::string snapshot_kind_;
+  std::string snapshot_send_kind_;
+  uint32_t sample_counter_{0};
+  uint32_t shadow_pending_ms_{0};
+  static constexpr uint32_t kNearMissDelayMs = 1500;
+  // Per-kind budget: at most kSampleBudgetPerHour clips in any rolling hour.
+  static constexpr size_t kSampleBudgetPerHour = 20;
+  std::vector<uint32_t> near_miss_sent_ms_;
+  std::vector<uint32_t> ambient_sent_ms_;
   static constexpr size_t kTriggerChunkSamples = 2048;  // 128 ms per text frame
   // One trigger_audio frame (JSON header + base64 chunk), built in place in a
   // PSRAM buffer allocated once: building it from std::string temporaries on
