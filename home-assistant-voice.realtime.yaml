@@ -78,6 +78,11 @@ substitutions:
   # Optional log-only candidate model (packages/wake-word-shadow.yaml): its
   # wake word name. Detections are reported, never start a session.
   shadow_wake_word: "__no_shadow_model__"
+  # Ambient samples (switch "Share ambient audio samples", off by default):
+  # about this many random 5 s clips of idle room sound per hour, sent only at
+  # rest and only when "Share wake trigger audio" is on too. They are the
+  # everyday household sound a wake-word model must NOT fire on.
+  ambient_samples_per_hour: "4"
   # The voice assistant is not ready
   voice_assist_not_ready_phase_id: '10'
   # The voice assistant encountered an error
@@ -116,7 +121,7 @@ substitutions:
   # this package for reproducible builds.
   va_client_ref: "main"
   # Firmware version reported to Home Assistant and in the wake message.
-  fw_version: "1.3.3"
+  fw_version: "1.4.0"
 
 esphome:
   name: ${name}
@@ -419,6 +424,17 @@ switch:
       - lambda: 'id(va)->set_trigger_capture_enabled(true);'
     on_turn_off:
       - lambda: 'id(va)->set_trigger_capture_enabled(false);'
+  # Opt-in: also send a few random 5 s clips of idle room sound per hour
+  # (ambient_samples_per_hour) as wake-word training negatives. Needs "Share
+  # wake trigger audio" on as well; never during a conversation. Audio stays on
+  # the Home Assistant host. Off by default.
+  - platform: template
+    id: share_ambient_audio
+    name: "Share ambient audio samples"
+    icon: "mdi:home-sound-out"
+    entity_category: config
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_OFF
   # This is the master mute switch. It is exposed to Home Assistant. The user can only turn it on and off if the hardware switch is off. (The hardware switch overrides the software one)
   - platform: template
     id: master_mute_switch
@@ -2397,6 +2413,21 @@ va_client:
 # (a missed real stop only means the bell rings, and "stop" ends that).
 # Same interval, same test: the wake word's cutoff is raised during playback.
 interval:
+  # Ambient wake-word negatives: a random draw each minute gives about
+  # ambient_samples_per_hour clips an hour; request_sample() itself only sends
+  # at rest, with trigger sharing allowed, inside an hourly budget.
+  - interval: 60s
+    then:
+      - if:
+          condition:
+            and:
+              - switch.is_on: share_ambient_audio
+              - switch.is_on: share_trigger_audio
+              - switch.is_off: master_mute_switch
+              - lambda: 'return id(voice_assistant_phase) == ${voice_assist_idle_phase_id};'
+              - lambda: 'return (random_uint32() % 60u) < (uint32_t) ${ambient_samples_per_hour};'
+          then:
+            - lambda: 'id(va)->request_sample("ambient");'
   - interval: 100ms
     then:
       - lambda: |-
@@ -2499,7 +2530,11 @@ micro_wake_word:
         condition:
           lambda: 'return wake_word == "${shadow_wake_word}" && !id(va)->enroll_active();'
         then:
-          - lambda: 'id(va)->send_shadow_detection(wake_word);'
+          - lambda: |-
+              id(va)->send_shadow_detection(wake_word);
+              // Near-miss clip (if no real wake follows); never while muted.
+              if (!id(master_mute_switch).state)
+                id(va)->note_shadow_detection();
     # Instant wake pulse — before any guards, exactly "the model fired".
     # (The delayed reset lives in wake_pulse_reset; an inline delay here
     # would stall the wake handling below.)

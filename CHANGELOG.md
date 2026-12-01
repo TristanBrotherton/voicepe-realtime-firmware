@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.4.0
+
+- Wake-word samples at rest, for retraining a custom wake word on the sounds
+  of your own home. Both need "Share wake trigger audio" on and the add-on's
+  `trigger_capture` (0.22.0 or later); neither is ever sent during a
+  conversation or while muted.
+  - **Near misses:** with the shadow package running the live model at a lower
+    cutoff, a shadow detection that no real wake follows within 1.5 s sends the
+    5 s before it. At most 20 an hour.
+  - **Ambient sound:** the new "Share ambient audio samples" switch (off by
+    default) sends about `ambient_samples_per_hour` (4) random 5 s clips of
+    idle room sound an hour, at most 20.
+- A sample never displaces a wake's own trigger clip.
+
 ## 1.3.3
 
 - A short gap in arriving reply audio no longer cuts the reply. When the

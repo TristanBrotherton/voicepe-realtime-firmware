@@ -331,12 +331,18 @@ void VaClient::loop() {
     this->snapshot_ready_ = false;
     this->snapshot_turn_ = this->snapshot_wake_turn_;
     this->snapshot_wake_turn_.clear();
+    this->snapshot_send_kind_ = this->snapshot_kind_;
+    this->snapshot_kind_.clear();
     this->snapshot_sent_samples_ = 0;
     this->snapshot_send_pending_ = true;
     ESP_LOGD(TAG, "trigger snippet queued (%u samples)", (unsigned) this->snapshot_samples_);
   }
   if (this->snapshot_send_pending_)
     this->send_trigger_chunks_();
+  if (this->shadow_pending_ms_ != 0 && millis() - this->shadow_pending_ms_ >= kNearMissDelayMs) {
+    this->shadow_pending_ms_ = 0;
+    this->request_sample("near_miss");
+  }
 
   // If a follow-up window was deferred while audio was draining, wait for
   // the downstream chain (resampler + mixer + i2s + DAC tail) to actually
@@ -1786,10 +1792,51 @@ void VaClient::note_wake_fired(bool from_button) {
   this->snapshot_requested_ = false;
   this->snapshot_wake_turn_.clear();
   this->snapshot_send_pending_ = false;  // a half-sent older snapshot is dropped
+  this->snapshot_kind_.clear();
+  this->shadow_pending_ms_ = 0;  // the shadow model fired on a real wake
   if (!from_button && this->trigger_capture_enabled_ && this->backend_trigger_capture_ &&
       this->snapshot_buf_ != nullptr && !this->streaming_) {
     this->snapshot_requested_ = true;  // consumed by the mic task
   }
+}
+
+void VaClient::note_shadow_detection() {
+  if (this->shadow_pending_ms_ == 0)
+    this->shadow_pending_ms_ = millis() | 1;  // 0 means "none pending"
+}
+
+bool VaClient::request_sample(const char *kind) {
+  std::vector<uint32_t> *sent = nullptr;
+  if (strcmp(kind, "near_miss") == 0)
+    sent = &this->near_miss_sent_ms_;
+  else if (strcmp(kind, "ambient") == 0)
+    sent = &this->ambient_sent_ms_;
+  if (sent == nullptr)
+    return false;
+  // Same consent and backend gates as trigger capture; only at rest.
+  if (!this->trigger_capture_enabled_ || !this->backend_trigger_capture_ || this->snapshot_buf_ == nullptr ||
+      !this->ws_connected_ || this->streaming_ || this->enroll_active() ||
+      static_cast<Phase>(this->current_phase_.load()) != Phase::IDLE)
+    return false;
+  // Never displace a wake's own trigger clip.
+  if (this->snapshot_requested_ || this->snapshot_ready_ || this->snapshot_send_pending_ ||
+      !this->snapshot_wake_turn_.empty())
+    return false;
+  const uint32_t now = millis();
+  sent->erase(std::remove_if(sent->begin(), sent->end(), [now](uint32_t t) { return now - t >= 3600000u; }),
+              sent->end());
+  if (sent->size() >= kSampleBudgetPerHour) {
+    ESP_LOGD(TAG, "%s sample skipped (hourly budget used)", kind);
+    return false;
+  }
+  sent->push_back(now);
+  char id[40];
+  snprintf(id, sizeof(id), "%08x-%c%u", (unsigned) this->boot_id_, kind[0], (unsigned) ++this->sample_counter_);
+  this->snapshot_kind_ = kind;
+  this->snapshot_wake_turn_ = id;
+  this->snapshot_requested_ = true;  // consumed by the mic task, sent by loop()
+  ESP_LOGI(TAG, "%s sample requested (%s)", kind, id);
+  return true;
 }
 
 void VaClient::send_shadow_detection(const std::string &model) {
@@ -1816,9 +1863,12 @@ void VaClient::send_trigger_chunks_() {
     const size_t remaining = this->snapshot_samples_ - this->snapshot_sent_samples_;
     const size_t n = std::min(remaining, kTriggerChunkSamples);
     const bool last = (n == remaining);
-    int head = snprintf(buf, kTriggerMsgBytes, "{\"type\":\"trigger_audio\",\"turn\":\"%s\",\"rate\":16000,\"seq\":%u%s,\"b64\":\"",
+    const bool sample = !this->snapshot_send_kind_.empty();
+    int head = snprintf(buf, kTriggerMsgBytes,
+                        "{\"type\":\"trigger_audio\",\"turn\":\"%s\",\"rate\":16000,\"seq\":%u%s%s%s%s,\"b64\":\"",
                         turn.c_str(), (unsigned) (this->snapshot_sent_samples_ / kTriggerChunkSamples),
-                        last ? ",\"last\":1" : "");
+                        last ? ",\"last\":1" : "", sample ? ",\"kind\":\"" : "",
+                        sample ? this->snapshot_send_kind_.c_str() : "", sample ? "\"" : "");
     size_t b64_len = 0;
     if (head <= 0 || (size_t) head >= kTriggerMsgBytes ||
         mbedtls_base64_encode(reinterpret_cast<unsigned char *>(buf + head), kTriggerMsgBytes - head - 3, &b64_len,
@@ -1850,7 +1900,8 @@ void VaClient::send_trigger_chunks_() {
     this->snapshot_sent_samples_ += n;
     if (last) {
       this->snapshot_send_pending_ = false;
-      ESP_LOGI(TAG, "trigger snippet sent (%u ms)", (unsigned) (this->snapshot_samples_ / 16));
+      ESP_LOGI(TAG, "%s snippet sent (%u ms)", this->snapshot_send_kind_.empty() ? "trigger" : this->snapshot_send_kind_.c_str(),
+               (unsigned) (this->snapshot_samples_ / 16));
     }
   }
 }
