@@ -121,7 +121,7 @@ substitutions:
   # this package for reproducible builds.
   va_client_ref: "main"
   # Firmware version reported to Home Assistant and in the wake message.
-  fw_version: "1.4.0"
+  fw_version: "1.4.1"
 
 esphome:
   name: ${name}
@@ -133,37 +133,41 @@ esphome:
     name: "tristanbrotherton.voice-pe-openai-realtime"
     version: "${fw_version}"
   min_version: 2026.5.0
+  # A list, so a package (e.g. packages/wake-word-shadow.yaml) can add its own
+  # on_boot entry next to this one. As a single mapping, a package's on_boot
+  # list REPLACED it: no init, no speaker amp, the ring stuck in its blue
+  # start-up twinkle (firmware 1.4.0 with the shadow package, 2026-12-01).
   on_boot:
-    priority: 375
-    then:
-      # Run the script to refresh the LED status
-      - script.execute: control_leds
-      - delay: 1s
-      - switch.turn_on: internal_speaker_amp
-      # va-direct: original on_client_connected did clear-init + start-mww +
-      # phase=idle. clear-init + phase=idle stay here; micro_wake_word.start
-      # moved to api.on_client_connected (see above) because on_boot+1s raced
-      # the XMOS voice-kit and mWW never heard the mic. The control_leds
-      # dispatcher routes to no_ha_connection (red twinkle) until both wifi and
-      # va_client WS come up — then it falls through to the idle phase naturally.
-      - lambda: id(init_in_progress) = false;
-      # LOCAL EDIT: seed va_client at unity (0 when muted). The media_player
-      # knob already scales ALL output in hardware (mixer/resampler forward
-      # set_volume to the i2s leaf -> AIC3204 DAC), so mirroring the knob into
-      # the va_client sample scaler attenuated TTS twice: at knob 0.5 the
-      # assistant's voice was 6 dB quieter than the device's own chimes.
-      - lambda: |-
-          id(va).set_volume(id(external_media_player).is_muted() ? 0.0f : 1.0f);
-      - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
-      - script.execute: control_leds
-      # If after 10 minutes, the device is still initializing (It did not yet connect to Home Assistant), turn off the init_in_progress variable and run the script to refresh the LED status
-      - delay: 10min
-      - if:
-          condition:
-            lambda: return id(init_in_progress);
-          then:
-            - lambda: id(init_in_progress) = false;
-            - script.execute: control_leds
+    - priority: 375
+      then:
+        # Run the script to refresh the LED status
+        - script.execute: control_leds
+        - delay: 1s
+        - switch.turn_on: internal_speaker_amp
+        # va-direct: original on_client_connected did clear-init + start-mww +
+        # phase=idle. clear-init + phase=idle stay here; micro_wake_word.start
+        # moved to api.on_client_connected (see above) because on_boot+1s raced
+        # the XMOS voice-kit and mWW never heard the mic. The control_leds
+        # dispatcher routes to no_ha_connection (red twinkle) until both wifi and
+        # va_client WS come up — then it falls through to the idle phase naturally.
+        - lambda: id(init_in_progress) = false;
+        # LOCAL EDIT: seed va_client at unity (0 when muted). The media_player
+        # knob already scales ALL output in hardware (mixer/resampler forward
+        # set_volume to the i2s leaf -> AIC3204 DAC), so mirroring the knob into
+        # the va_client sample scaler attenuated TTS twice: at knob 0.5 the
+        # assistant's voice was 6 dB quieter than the device's own chimes.
+        - lambda: |-
+            id(va).set_volume(id(external_media_player).is_muted() ? 0.0f : 1.0f);
+        - lambda: id(voice_assistant_phase) = ${voice_assist_idle_phase_id};
+        - script.execute: control_leds
+        # If after 10 minutes, the device is still initializing (It did not yet connect to Home Assistant), turn off the init_in_progress variable and run the script to refresh the LED status
+        - delay: 10min
+        - if:
+            condition:
+              lambda: return id(init_in_progress);
+            then:
+              - lambda: id(init_in_progress) = false;
+              - script.execute: control_leds
 
 esp32:
   board: esp32-s3-devkitc-1

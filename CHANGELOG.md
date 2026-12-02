@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.4.1
+
+- Fixed: adding the shadow package (packages/wake-word-shadow.yaml) replaced
+  the firmware's own boot steps, because its `on_boot` list overrode the
+  main file's single `on_boot` entry. The device never finished starting: the
+  ring stayed in its blue start-up twinkle, and the speaker amplifier was
+  never switched on. `on_boot` is now a list, so both run.
+
 ## 1.4.0
 
 - Wake-word samples at rest, for retraining a custom wake word on the sounds
