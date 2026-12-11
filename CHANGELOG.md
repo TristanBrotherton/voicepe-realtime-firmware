@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.2
+
+- Reproducible builds: `va_client_ref` now defaults to this release's tag
+  (`v1.4.2`) instead of `main`, so a tagged build gets its own va_client C++
+  rather than whatever is on `main` at build time. The `voice_kit` component
+  is pinned to a commit instead of the moving `dev` branch.
+
 ## 1.4.1
 
 - Fixed: adding the shadow package (packages/wake-word-shadow.yaml) replaced
